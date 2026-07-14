@@ -133,7 +133,9 @@ def main():
         print("No new episode.")
         return
 
-    print(f"New episode: {episode['title']}")
+    print("Getting episode with:")
+    for key, val in episode.items():
+        print(f"{key}: {val}")
 
     print("Downloading audio")
     audio_path = download_audio(episode)
