@@ -1,21 +1,27 @@
 from pathlib import Path
 from email.utils import parsedate_to_datetime
 import json
+import os
 import re
 import requests
 import feedparser
+from dotenv import load_dotenv
 from faster_whisper import WhisperModel
+from openai import OpenAI
 from tqdm import tqdm
+
+load_dotenv()
 
 FEED_URL = "https://www.srf.ch/feed/podcast/sd/179ababb-4b36-40b2-951d-92d5c207fe9f.xml"
 
 BASE_DIR = Path(__file__).resolve().parent / "heutemorgen"
 AUDIO_DIR = BASE_DIR / "audio"
 TRANSCRIPT_DIR = BASE_DIR / "transcripts"
+B1_TRANSCRIPT_DIR = BASE_DIR / "b1_transcripts"
 DATES_DIR = BASE_DIR / "dates"
 STATE_FILE = BASE_DIR / "state.json"
 
-for d in [AUDIO_DIR, TRANSCRIPT_DIR, DATES_DIR]:
+for d in [AUDIO_DIR, TRANSCRIPT_DIR, B1_TRANSCRIPT_DIR, DATES_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
 
@@ -88,10 +94,37 @@ def update_symlink(link_path: Path, target_path: Path):
     link_path.symlink_to(target_path.resolve())
 
 
-def create_date_links(episode, audio_path: Path, transcript_path: Path):
+def create_date_links(episode, audio_path: Path, transcript_path: Path, b1_transcript_path: Path):
     date = episode_date(episode)
     update_symlink(DATES_DIR / f"{date}-audio", audio_path)
     update_symlink(DATES_DIR / f"{date}-transcription", transcript_path)
+    update_symlink(DATES_DIR / f"{date}-b1-transcription", b1_transcript_path)
+
+
+def rewrite_transcript_for_b1_german(transcript_path: Path, episode):
+    """Rewrite a transcript so it is understandable for B1-level German learners."""
+    client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+    transcript = transcript_path.read_text(encoding="utf-8")
+
+    response = client.responses.create(
+        model="gpt-4.1-mini",
+        instructions=(
+            "Du bist ein Deutschlehrer. Schreibe Podcast-Transkripte so um, "
+            "dass Menschen mit Deutsch-Niveau B1 sie gut verstehen. "
+            "Benutze einfache Sätze, klare Struktur und erkläre schwierige Wörter kurz. "
+            "Bleibe inhaltlich nah am Original und schreibe auf Deutsch."
+        ),
+        input=(
+            f"Titel: {episode['title']}\n"
+            f"Veröffentlicht: {episode['published']}\n\n"
+            "Bitte schreibe dieses Transkript für Deutschlernende auf Niveau B1 um:\n\n"
+            f"{transcript}"
+        ),
+    )
+
+    output_path = B1_TRANSCRIPT_DIR / (transcript_path.stem + "-b1.txt")
+    output_path.write_text(response.output_text, encoding="utf-8")
+    return output_path
 
 
 def transcribe(audio_path: Path, episode):
@@ -143,12 +176,16 @@ def main():
     print("Transcribing audio file")
     transcript_path = transcribe(audio_path, episode)
 
-    create_date_links(episode, audio_path, transcript_path)
+    print("Rewriting transcript for B1 German")
+    b1_transcript_path = rewrite_transcript_for_b1_german(transcript_path, episode)
+
+    create_date_links(episode, audio_path, transcript_path, b1_transcript_path)
 
     state["seen_ids"].append(episode["id"])
     save_state(state)
 
     print(f"Saved transcript: {transcript_path}")
+    print(f"Saved B1 transcript: {b1_transcript_path}")
     print(f"Created date links in: {DATES_DIR}")
 
 
