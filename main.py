@@ -5,6 +5,7 @@ import os
 import re
 import requests
 import feedparser
+import ctranslate2
 from dotenv import load_dotenv
 from faster_whisper import WhisperModel
 from openai import OpenAI
@@ -128,7 +129,9 @@ def rewrite_transcript_for_b1_german(transcript_path: Path, episode):
 
 
 def transcribe(audio_path: Path, episode):
-    model = WhisperModel("small", device="cuda", compute_type="int8")
+    device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+    print(f"Using {device.upper()} for transcription")
+    model = WhisperModel("small", device=device, compute_type="int8")
 
     segments, info = model.transcribe(
         str(audio_path),
